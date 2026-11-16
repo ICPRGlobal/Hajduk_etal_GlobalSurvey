@@ -1,0 +1,3 @@
+"Test","Meaning","Statistic","p","This site","Other sites"
+"Network structure (M)","Largest difference in any single edge",0.08908858817464,0.926073926073926,NA,NA
+"Global strength (S)","Difference in total absolute connectivity",1.15293200912722,0.500499500499501,4.57031079093269,5.72324280005991

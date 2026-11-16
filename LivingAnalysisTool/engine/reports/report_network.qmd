@@ -1,0 +1,459 @@
+---
+title: "ICPR Global Survey — network position"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+    code-summary: "Show code"
+    fig-width: 9
+    fig-height: 6
+    df-print: kable
+params:
+  session: ""
+execute:
+  warning: false
+  message: false
+  echo: false
+---
+
+```{r setup}
+#| include: false
+suppressMessages({
+  library(dplyr); library(tidyr); library(tibble); library(purrr)
+  library(ggplot2); library(knitr); library(forcats); library(patchwork)
+})
+
+# Find this folder by looking for R/pipeline.R rather than by name, so that
+# renaming the folder cannot break the reports.
+.find_root <- function(start = getwd(), script_dir = NULL) {
+  marker <- file.path("engine", "R", "pipeline.R")
+  up <- function(d) {
+    d <- normalizePath(d, mustWork = FALSE)
+    for (i in 1:8) {
+      if (file.exists(file.path(d, marker))) return(d)
+      if (identical(dirname(d), d)) break
+      d <- dirname(d)
+    }
+    NULL
+  }
+  for (d in c(script_dir, start)) {
+    r <- up(d)
+    if (!is.null(r)) return(r)
+  }
+  subs <- list.dirs(normalizePath(start, mustWork = FALSE), recursive = FALSE)
+  hit  <- subs[file.exists(file.path(subs, marker))]
+  if (length(hit) > 1L) {
+    stop("More than one copy of this folder under ", start, ": ",
+         paste(basename(hit), collapse = ", "),
+         ".\nRun the script by its full path, or from inside the copy you mean.",
+         call. = FALSE)
+  }
+  if (length(hit)) return(hit)
+  stop("Could not find engine/R/pipeline.R starting from ", start,
+       ".\nRun the script from inside this folder, or from the folder containing it.",
+       call. = FALSE)
+}
+ROOT <- .find_root()
+source(file.path(ROOT, "engine", "R", "pipeline.R"))
+icpr_source(ROOT)
+
+S         <- readRDS(params$session)
+SITE_ID   <- S$spec$site_id
+selection <- S$selection
+baseline  <- S$baseline
+method    <- S$network_method %||% "ggmModSelect"
+
+pooled <- add_comparison_group(S$pooled, SITE_ID)
+
+nodes_par   <- node_set_par(selection)
+nodes_split <- node_set_split(selection)
+fmtp <- function(p) format.pval(p, digits = 2, eps = 1e-4)
+```
+
+```{r fit}
+#| cache: false
+nets <- fit_network_set(pooled, selection, by = ".group",
+                        method = method, verbose = FALSE)
+
+cent  <- centrality_table(nets)
+assoc <- subscale_association_table(nets)
+parab <- par_association_table(nets)
+
+groups_fit <- setdiff(names(nets$par), "ALL")
+site_fitted <- SITE_ID %in% groups_fit && !is.null(nets$par[[SITE_ID]])
+```
+
+::: {.callout-note appearance="minimal"}
+**Site:** `r SITE_ID`  ·  **Country:** `r S$focal_country`  ·
+**Estimator:** `r method`, cor_auto, pairwise-complete
+
+Networks fitted for `r length(groups_fit)` groups plus the pooled network.
+Nodes (`r nrow(nodes_par)`): `r paste(nodes_par$code, collapse = ", ")`.
+Generated `r format(Sys.time(), "%d %B %Y, %H:%M")`.
+:::
+
+```{r method-note, results='asis'}
+cat("::: {.callout-note appearance='simple'}\n",
+    "**How these are estimated.** Following the published analysis, every node ",
+    "is residualised on age, sex, education and sample type before estimation ",
+    "(country is added for the pooled network), the graph is a Gaussian ",
+    "graphical model fitted with bootnet, and centralities are standardised ",
+    "within network so that a sparser or denser graph does not appear to have ",
+    "systematically smaller or larger values. Every network carries the same ",
+    "nodes: one that cannot be estimated in a group (no variance there) is kept ",
+    "as an isolated node, so standardised values are always over the same set.\n\n",
+    "Unlike the regressions in the scores report, these quantities have no ",
+    "standard error without bootstrapping each network, which a per-site run ",
+    "does not do. Everything here is therefore descriptive: this site's value, ",
+    "the spread across the other sites, and this site's rank among them.\n:::\n",
+    sep = "")
+```
+
+```{r not-fitted, results='asis'}
+if (!site_fitted) {
+  cat("::: {.callout-important}\n## This site's network could not be estimated\n\n",
+      "Usually too few complete cases after residualising on the covariates. ",
+      "The pooled and other-site results below are still shown, but there is ",
+      "nothing to compare them with.\n:::\n", sep = "")
+}
+```
+
+# 1. The networks
+
+```{r network-plots}
+#| fig-width: 11
+#| fig-height: 5.5
+lay <- shared_layout(nets$par[["ALL"]])
+op <- par(mfrow = c(1, 2), mar = c(1, 1, 2, 1))
+plot_icpr_network(nets$par[["ALL"]], layout = lay, title = "All sites pooled")
+plot_icpr_network(nets$par[[SITE_ID]], layout = lay, title = SITE_ID)
+par(op)
+```
+
+```{r network-grid}
+#| fig-width: 11
+#| fig-height: 11
+others <- setdiff(groups_fit, SITE_ID)
+if (length(others)) {
+  nc <- ceiling(sqrt(length(others)))
+  op <- par(mfrow = c(ceiling(length(others) / nc), nc), mar = c(1, 1, 2, 1))
+  for (g in others) plot_icpr_network(nets$par[[g]], layout = lay, title = g)
+  par(op)
+}
+```
+
+```{r network-sizes}
+tibble(Group = names(nets$par),
+       n = map_dbl(nets$par, ~ if (is.null(.x)) NA_real_ else attr(.x, "n")),
+       `Edges present` = map_dbl(nets$par, ~ if (is.null(.x)) NA_real_ else
+         sum(.x$graph[upper.tri(.x$graph)] != 0)),
+       `Possible edges` = map_dbl(nets$par, ~ if (is.null(.x)) NA_real_ else
+         sum(upper.tri(.x$graph))),
+       `Nodes not estimable` = map_chr(nets$par, ~ if (is.null(.x)) NA_character_ else
+         paste(attr(.x, "dropped_nodes"), collapse = " "))) %>%
+  mutate(Density = round(`Edges present` / `Possible edges`, 3),
+         `This site` = Group == SITE_ID)
+```
+
+# 2. Does this site's network differ?
+
+The Network Comparison Test (van Borkulo et al., 2022) permutes participants
+between the two groups and asks whether the differences actually observed are
+larger than that reshuffling produces by chance. Three questions, in order of
+how much they claim:
+
+- **Network structure (M)** — is the single largest edge difference bigger than
+  chance? This is the headline test of whether the two networks have a different
+  shape.
+- **Global strength (S)** — is one network more densely connected overall?
+- **Individual edges and nodes** — which specific connections and which nodes'
+  centrality differ, FDR-corrected across all of them.
+
+```{r nct}
+cmp <- if (isTRUE(S$run_nct)) {
+  compare_networks(pooled, SITE_ID, selection, by = ".group",
+                   it = S$nct_iterations %||% 1000,
+                   match_estimator = isTRUE(S$nct_match_estimator))
+} else {
+  list(ok = FALSE, why = "Turned off in RUN_ME.R (`NETWORK_COMPARISON <- FALSE`).")
+}
+nct_sm <- nct_summary(cmp)
+nct_ed <- nct_edges(cmp)
+```
+
+```{r nct-caveats, results='asis'}
+if (isTRUE(cmp$ok)) {
+  cat("::: {.callout-note appearance='simple'}\n",
+      sprintf("**What is being compared.** This site (%s participants) against **every other site** (%s participants), not against the pooled data. Permuting group labels requires the two samples to be separate, and the pooled data contains this site: testing a site against a pool it belongs to compares it partly with itself, which biases the result towards finding no difference.\n\n",
+              format(cmp$n_site, big.mark = ","), format(cmp$n_other, big.mark = ",")),
+      sprintf("The test re-estimates both networks with **%s** over **%s permutations**. ",
+              cmp$estimator, format(cmp$it, big.mark = ",")),
+      if (identical(cmp$estimator, "EBICglasso"))
+        "That is the estimator the method was developed and validated with; the networks plotted elsewhere in this report use ggmModSelect. The two agree closely but are not identical, so read this section as a test of whether the structures differ, not as a test of the exact graphs drawn above. "
+      else
+        "This matches the estimator used for the networks plotted elsewhere in this report. ",
+      sprintf("The groups are very unequal in size (%s against %s), so power to detect a difference is set by the smaller one: a null result here means this site is not detectably different, not that it is the same.\n:::\n",
+              format(cmp$n_site, big.mark = ","), format(cmp$n_other, big.mark = ",")),
+      sep = "")
+} else {
+  cat("::: {.callout-warning}\n## The comparison test did not run\n\n",
+      cmp$why, "\n:::\n", sep = "")
+}
+```
+
+```{r nct-summary}
+if (isTRUE(cmp$ok)) {
+  nct_sm %>%
+    mutate(across(c(Statistic, `This site`, `Other sites`), ~ round(.x, 4)),
+           p = fmtp(p))
+}
+```
+
+```{r nct-verdict, results='asis'}
+if (isTRUE(cmp$ok)) {
+  m_p <- nct_sm$p[1]; s_p <- nct_sm$p[2]
+  verdict <- if (m_p < 0.05 && s_p < 0.05) {
+    "This site's network **differs from the others in both structure and overall connectivity.**"
+  } else if (m_p < 0.05) {
+    "This site's network **differs in structure**: at least one connection is stronger or weaker than chance would explain, even though overall connectivity is comparable."
+  } else if (s_p < 0.05) {
+    "This site's network has the **same shape** but **differs in overall connectivity** — the same pattern of associations, uniformly stronger or weaker."
+  } else {
+    "This site's network is **not detectably different** from the others, in either structure or overall connectivity."
+  }
+  cat(sprintf("::: {.callout-%s appearance='simple'}\n%s\n:::\n",
+              if (m_p < 0.05 || s_p < 0.05) "important" else "tip", verdict))
+}
+```
+
+## Which connections differ
+
+```{r nct-edges-plot}
+#| fig-height: 5
+if (isTRUE(cmp$ok)) {
+  top <- nct_ed %>% slice_head(n = 15) %>%   # already sorted by p, then |difference|
+    mutate(sig = p_fdr < 0.05)
+  if (nrow(top)) {
+    ggplot(top, aes(difference, stats::reorder(edge, difference), fill = sig)) +
+      geom_col(colour = "black", linewidth = 0.25) +
+      geom_vline(xintercept = 0, linewidth = 0.4) +
+      scale_fill_manual(values = c(`TRUE` = ICPR_NEW_SITE, `FALSE` = "grey80"),
+                        labels = c(`TRUE` = "FDR p < .05", `FALSE` = "ns"),
+                        name = NULL) +
+      labs(x = "Edge weight here minus edge weight elsewhere", y = NULL,
+           subtitle = "The fifteen edges with the smallest corrected p-values") +
+      theme_icpr() + theme(legend.position = "top")
+  }
+}
+```
+
+```{r nct-edges-table}
+if (isTRUE(cmp$ok)) {
+  shown <- nct_ed %>% filter(p_fdr < 0.10)
+  if (!nrow(shown)) shown <- nct_ed %>% slice_head(n = 10)
+  shown %>%
+    mutate(across(c(w_site, w_other, difference), ~ round(.x, 4)),
+           p_fdr = fmtp(p_fdr)) %>%
+    select(Edge = edge, `This site` = w_site, `Other sites` = w_other,
+           `Difference (here − elsewhere)` = difference, `p (FDR)` = p_fdr)
+}
+```
+
+`r if (isTRUE(cmp$ok)) sprintf("_%d of %d edges differ at FDR p < .05. The test statistic is the absolute difference; the sign shown is this site minus the other sites._", sum(nct_ed$p_fdr < 0.05, na.rm = TRUE), nrow(nct_ed))`
+
+## Which nodes differ in centrality
+
+```{r nct-centrality}
+if (isTRUE(cmp$ok)) {
+  nct_centrality(cmp) %>%
+    left_join(selection %>% select(code, label), by = "code") %>%
+    mutate(across(c(strength_diff, EI_diff), ~ round(.x, 3)),
+           strength_p = fmtp(strength_p), EI_p = fmtp(EI_p)) %>%
+    select(Code = code, Node = label,
+           `Strength difference` = strength_diff, `p` = strength_p,
+           `EI difference` = EI_diff, `p ` = EI_p)
+}
+```
+
+Differences are this site minus the other sites. Unlike the standardised
+centralities in sections 3 and 4, these are **unstandardised**: they add up
+edge weights, so they carry each network's overall density. A smaller, sparser
+site network gives negative differences at most nodes even when its shape is
+the same. Read them with the global strength test (S) above, not as evidence
+that a particular node is less central here.
+
+# 3. Expected influence
+
+Expected influence sums a node's edge weights with their signs, so a node that
+raises some variables and lowers others nets out low. The published analysis
+standardises it within network, and orders nodes by the pooled network.
+
+```{r ei-profile}
+#| fig-height: 6
+plot_group_profile(cent, "EI_std", focal = SITE_ID,
+                   ylab = "Standardised expected influence")
+```
+
+```{r ei-position}
+ei_pos <- position_against_others(cent, SITE_ID, "EI_std")
+position_table(cent, SITE_ID, "EI_std", selection)
+```
+
+```{r ei-highlight, results='asis'}
+if (site_fitted) {
+  big <- ei_pos %>% filter(!is.na(z_vs_others), abs(z_vs_others) > 1.5) %>%
+    arrange(desc(abs(z_vs_others)))
+  if (nrow(big)) {
+    cat("\nNodes where this site sits furthest from the other sites:\n\n")
+    lb <- setNames(selection$label, selection$code)
+    for (i in seq_len(min(nrow(big), 6))) {
+      cat(sprintf("- **%s** (%s): %.4f here against %.4f on average elsewhere, %+.1f SDs, rank %d of %d.\n",
+                  big$code[i], lb[[big$code[i]]] %||% big$code[i],
+                  big$site_value[i], big$others_mean[i], big$z_vs_others[i],
+                  big$rank_of[i], big$n_groups[i]))
+    }
+  } else {
+    cat("\n_No node sits more than 1.5 SDs from the other sites' average._\n")
+  }
+}
+```
+
+# 4. Strength
+
+```{r strength-profile}
+#| fig-height: 6
+plot_group_profile(cent, "Strength_std", focal = SITE_ID,
+                   ylab = "Standardised strength")
+```
+
+```{r strength-position}
+position_table(cent, SITE_ID, "Strength_std", selection)
+```
+
+# 5. What the R-GPTS subscales connect to
+
+Edge weights from Part A (ideas of reference) and Part B (persecutory ideation)
+to every other node, read from the network that keeps the two subscales
+separate. A weight of zero means the estimator set that edge to zero: with the
+covariates and every other node held constant, there is no direct association.
+
+```{r assoc-profiles}
+#| fig-height: 6
+pA <- plot_group_profile(assoc %>% filter(from == "REF"), "weight", focal = SITE_ID,
+                         ylab = "Edge weight") +
+  labs(title = "Part A: ideas of reference")
+pB <- plot_group_profile(assoc %>% filter(from == "PER"), "weight", focal = SITE_ID,
+                         ylab = "Edge weight") +
+  labs(title = "Part B: persecutory ideation")
+pA + pB
+```
+
+## Part A (ideas of reference)
+
+```{r assoc-ref}
+position_table(assoc %>% filter(from == "REF"), SITE_ID, "weight", selection, digits = 3)
+```
+
+## Part B (persecutory ideation)
+
+```{r assoc-per}
+position_table(assoc %>% filter(from == "PER"), SITE_ID, "weight", selection, digits = 3)
+```
+
+## Where Part A and Part B differ at this site
+
+```{r assoc-diff}
+#| fig-height: 5
+ab <- assoc %>%
+  filter(group %in% c(SITE_ID, "ALL"), code %in% nodes_par$code) %>%
+  select(group, from, code, weight) %>%
+  pivot_wider(names_from = from, values_from = weight) %>%
+  mutate(diff = REF - PER,
+         label = ifelse(group == SITE_ID, "This site", "All sites"))
+
+if (nrow(ab)) {
+  ggplot(ab, aes(diff, stats::reorder(code, diff), fill = label)) +
+    geom_vline(xintercept = 0, linetype = 2, colour = "grey55") +
+    geom_col(position = position_dodge(width = 0.7), width = 0.65,
+             colour = "black", linewidth = 0.25) +
+    scale_fill_manual(values = setNames(c(ICPR_NEW_SITE, "grey70"),
+                                        c("This site", "All sites")), name = NULL) +
+    labs(x = "Edge weight to Part A minus edge weight to Part B", y = NULL) +
+    theme_icpr() + theme(legend.position = "top")
+}
+```
+
+# 6. R-GPTS total
+
+```{r par-profile}
+#| fig-height: 5.5
+plot_group_profile(parab, "weight", focal = SITE_ID, ylab = "Edge weight to R-GPTS total")
+```
+
+```{r par-position}
+position_table(parab, SITE_ID, "weight", selection, digits = 3)
+```
+
+# 7. Exports
+
+```{r export}
+out_dir <- S$tables_dir %||% dirname(params$session)
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+w <- function(x, nm) if (!is.null(x) && NROW(x)) {
+  utils::write.csv(x, file.path(out_dir, sprintf("%s_%s.csv", nm, SITE_ID)),
+                   row.names = FALSE)
+}
+w(cent,  "network_centrality")
+if (isTRUE(cmp$ok)) {
+  w(nct_sm,              "network_comparison_test")
+  w(nct_ed,              "network_comparison_edges")
+  w(nct_centrality(cmp), "network_comparison_centrality")
+}
+w(assoc, "network_subscale_associations")
+w(parab, "network_total_associations")
+w(ei_pos, "network_site_vs_others_EI")
+w(assoc %>% filter(group == SITE_ID), "network_site_subscale_associations")
+
+# Adjacency matrices, so the networks can be redrawn or compared elsewhere
+adj <- imap_dfr(nets$par, function(net, g) {
+  if (is.null(net)) return(NULL)
+  m <- net$graph
+  as_tibble(as.data.frame(as.table(m))) %>%
+    setNames(c("from", "to", "weight")) %>% mutate(group = g, .before = 1)
+})
+w(adj, "network_adjacency")
+
+tibble(File = list.files(out_dir, pattern = paste0("^network_.*", SITE_ID, "\\.csv$")))
+```
+
+# 8. Provenance
+
+```{r provenance}
+tibble(
+  Item = c("Site", "Estimator", "Nodes (combined)", "Nodes (split)",
+           "Groups fitted", "Covariates residualised", "Comparison test",
+           "Variable selection", "Generated", "R"),
+  Value = c(SITE_ID, method,
+            paste(nodes_par$code, collapse = " "),
+            paste(nodes_split$code, collapse = " "),
+            paste(groups_fit, collapse = " "),
+            paste(ICPR_NETWORK_COVARIATES, collapse = ", "),
+            if (isTRUE(cmp$ok))
+              sprintf("%s, %s permutations, %s vs %s participants",
+                      cmp$estimator, format(cmp$it, big.mark = ","),
+                      format(cmp$n_site, big.mark = ","),
+                      format(cmp$n_other, big.mark = ","))
+            else "not run",
+            S$variables_arg,
+            format(S$built_at, "%d %B %Y %H:%M"), R.version.string)
+)
+```
+
+```{r sessioninfo}
+#| code-fold: true
+#| code-summary: "Session information"
+sessionInfo()
+```

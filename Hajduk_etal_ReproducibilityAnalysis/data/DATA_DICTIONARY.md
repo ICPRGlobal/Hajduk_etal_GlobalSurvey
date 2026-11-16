@@ -129,11 +129,12 @@ effects in the §3.4 models.
 | `edu_num` | num | 0–34 | 3,805 | years of formal education | 4.1, 4.4 |
 | `eduz` | num | −4.31–5.76 | 3,805 | `scale(edu_num)` | 3.4, 6 |
 | `sex` | int | 1, 2 | 113 | sex at birth; codebook `3` (prefer not to say) and `4` (other) set to `NA` | 2.3, 3.4, 4.1, 4.3, 4.4 |
-| `urbanz` | num | −0.98–2.52 | 4,240 | `scale(urban)`; `urban` = 1 large city … 5 rural | 3.4 only |
+| `urbanz` | num | −0.98–2.52 | 4,240 | `scale(urban)`; `urban` = 1 large city … 5 rural. Not collected in Australia | Table 2 (`urban`) only |
 
-`sex` is used as a **numeric** covariate, not a factor. `urbanz` appears only in the
-fixed-effect model — it is not in the Methods formula, and the script carries a `NB:`
-comment at that line flagging the mismatch.
+`sex` is used as a **numeric** covariate, not a factor. Urbanicity is reported descriptively
+in Table 2 only. Gender identity (`gender`) is reported in Table 2 of
+the manuscript but is not included in this public dataset because some country-level cells are
+very small; the script leaves those Table 2 columns empty.
 
 ## Free-text
 

@@ -7,16 +7,17 @@
 #  paranoid thoughts and their psychosocial correlates".
 #
 # Section map (manuscript -> code):
+#   0  Table 2                            Sample description / demographics
 #   1  Figure 1A                          Participating sites
 #   2  Structure and Characteristics of Paranoia via the RGPTS
 #        2.1 Reliability                  Figure 2C
 #        2.2 Factor structure             Figure 2B
 #        2.3 R-GPTS item network / SWI    Figure 2E
 #   3  Ideas of Reference and Persecutory Ideation vary in magnitude
-#        3.1 Raw distributions            Figure 2A
+#        3.1 Raw distributions            Figure 2A, Table S1
 #        3.2 REF ~ PER association
-#        3.3 Relative endorsement bias
-#        3.4 Demographic associations     Figure 2D
+#        3.3 Relative endorsement bias    Table S3
+#        3.4 Demographic associations     Table 1, Figure 2D, Figure S10
 #        3.5 Figure 2 assembly
 #   4  Psychosocial Correlates of Paranoia
 #        4.1 Whole-sample network
@@ -26,7 +27,7 @@
 #   5  Linguistic associations with 'paranoia'
 #   6  Supplementary Figures S1-S3        Demographic splines
 #
-# Run from the repository root, e.g.  Rscript analysis/ICPR_global_analysis.r
+# Run from the Hajduk_etal_ReproducibilityAnalysis folder, e.g.  Rscript analysis/ICPR_global_analysis.r
 
 # Libraries ----------------------------------------------------------------
 
@@ -59,7 +60,7 @@ source('R/utils.r', encoding = 'UTF-8')
 
 # data/ICPRData_Clean.csv is the harmonised, site-cleaned, imputed dataset
 # (straight-line responders removed), de-identified for public release.
-# See data/DATA_DICTIONARY.md. Run this script from the repository root.
+# See data/DATA_DICTIONARY.md. Run this script from the Hajduk_etal_ReproducibilityAnalysis folder.
 
 all_site_data <- read.csv('data/ICPRData_Clean.csv') %>% dplyr::select(-1)
 
@@ -87,6 +88,59 @@ colours_site_per = c(
 nrow(all_site_data)
 n_distinct(all_site_data$country)
 all_site_data %>% count(country)
+
+## Table 2. Participant counts and demographics by country ----------------
+# N_RGPTS : Sections 2-3 (reliability, CFA, REF/PER models); includes the
+#           prior R-GPTS-only samples (RGPTS_only == 1).
+# N_psych : participants with the full psychosocial battery (RGPTS_only == 0);
+#           Sections 3.4 and 4.
+# Demographics use all available data in each country's full sample.
+# Education, gender identity and urbanicity were not collected in the
+# R-GPTS-only samples; urbanicity was not collected in Australia.
+# Gender identity is not included in the public dataset (small cells), so
+# those two columns are NA here; the published values come from the full data.
+# sex:    1 = male, 2 = female.
+# gender: 1 = gender same as sex at birth, 2 = different, 3 = prefer not to say.
+# urban:  1 = large city, 2 = suburb, 3 = small city, 4 = town/village, 5 = rural.
+
+country_labels <- c(AUS = 'Australia', CAN = 'Canada', CHE = 'Switzerland',
+                    CHN = 'China', DEU = 'Germany', GBR = 'UK', HRV = 'Croatia',
+                    JPN = 'Japan', KOR = 'South Korea', POL = 'Poland',
+                    SVK = 'Slovakia', USA = 'USA')
+
+m_sd <- function(x) sprintf('%.2f (%.2f)', mean(x, na.rm = TRUE), sd(x, na.rm = TRUE))
+n_pct <- function(x, val) {
+  ok <- !is.na(x)
+  if (!any(ok)) return('-')
+  sprintf('%d (%.1f%%)', sum(x[ok] == val), 100 * mean(x[ok] == val))
+}
+
+table2_summ <- function(dat) {
+  if (!'gender' %in% names(dat)) dat$gender <- NA_real_
+  dat %>%
+    summarise(
+      N_RGPTS     = n(),
+      N_psych     = sum(RGPTS_only == 0),
+      Age         = m_sd(age_num),
+      Education   = m_sd(edu_num),
+      Female      = n_pct(sex, 2),
+      Gender_diff = if (all(is.na(gender))) NA_character_ else n_pct(gender, 2),
+      Gender_pnts = if (all(is.na(gender))) NA_character_ else n_pct(gender, 3),  # Table 2 footnote
+      Urbanicity  = if (all(is.na(urban))) '-' else m_sd(urban)
+    )
+}
+
+table2 <- bind_rows(
+  all_site_data %>%
+    group_by(country) %>%
+    table2_summ() %>%
+    mutate(country = country_labels[country]) %>%
+    arrange(country),
+  all_site_data %>% table2_summ() %>% mutate(country = 'Total')
+)
+
+table2
+write.csv(table2, 'outputs/Table2_country_demographics.csv', row.names = FALSE)
 
 # 1. Figure 1A. Participating sites ========================================
 
@@ -572,7 +626,8 @@ state_slopes %>% arrange(refz)
 
 ## 3.3 Relative endorsement of REF vs PER ----------------------------------
 # Manuscript: Coeff = 9.16, t = 12.91, p < 0.001;
-#             Japan 3.52, UK 7.35 (smallest); Korea 12.40, Poland 11.50.
+#             Japan 3.52, UK 7.35 (smallest); Korea 12.38, Poland 11.50.
+#             Full country-level values in Table S3.
 
 per_vs_ref <- all_site_data %>%
   mutate(ref_pct = (refSum / 32) * 100,
@@ -584,24 +639,50 @@ per_vs_ref_model <- lmerTest::lmer(diff ~ 1 + (1 | country), data = per_vs_ref)
 per_vs_ref_model %>%
   coefficients() 
 
-country_results <- all_site_data %>%
-  mutate(ref_pct = (refSum / 32) * 100,
-         per_pct = (perSum / 40) * 100,
-         diff = ref_pct - per_pct) %>%
-  lm(diff ~ 1, data = .) %>%
-  summary() %>%
-  coefficients() %>%
-  as.data.frame() %>%
+# Supplementary Table S3: country-level REF vs PER endorsement.
+# coeff_re            : country-specific estimate from per_vs_ref_model (fixed +
+#                       random intercept); these are the values quoted in the text.
+# mean_diff, t, df, p : within-country one-sample t-test of diff against 0.
+# The 'ALL' row reports the model's fixed intercept (Satterthwaite df).
+
+re_coefs <- coef(per_vs_ref_model)$country %>%
   rownames_to_column("country") %>%
-  mutate(country = gsub("country", "", country)) %>%
-  dplyr::select(
-    country,
-    estimate = Estimate,
-    se       = `Std. Error`,
-    t_value  = `t value`,
-    p_value  = `Pr(>|t|)`
-  ) %>%
-  arrange(estimate)
+  dplyr::select(country, coeff_re = `(Intercept)`)
+
+country_results <- per_vs_ref %>%
+  group_by(country) %>%
+  group_modify(~ {
+    tt <- t.test(.x$diff, mu = 0)
+    tibble(
+      n         = nrow(.x),
+      ref_m     = mean(.x$refSum), ref_sd = sd(.x$refSum),
+      per_m     = mean(.x$perSum), per_sd = sd(.x$perSum),
+      mean_diff = unname(tt$estimate),
+      t         = unname(tt$statistic),
+      df        = unname(tt$parameter),
+      p         = tt$p.value
+    )
+  }) %>%
+  ungroup() %>%
+  left_join(re_coefs, by = "country") %>%
+  arrange(coeff_re)
+
+country_results
+
+overall_re <- summary(per_vs_ref_model)$coefficients
+tableS3 <- bind_rows(
+  country_results,
+  tibble(country   = 'ALL',
+         n         = nrow(per_vs_ref),
+         ref_m     = mean(per_vs_ref$refSum), ref_sd = sd(per_vs_ref$refSum),
+         per_m     = mean(per_vs_ref$perSum), per_sd = sd(per_vs_ref$perSum),
+         mean_diff = mean(per_vs_ref$diff),
+         coeff_re  = overall_re[1, 'Estimate'],
+         t         = overall_re[1, 't value'],
+         df        = overall_re[1, 'df'],
+         p         = overall_re[1, 'Pr(>|t|)'])
+)
+write.csv(tableS3, 'outputs/TableS3_ref_vs_per_by_country.csv', row.names = FALSE)
 
 cor_ref_per <- ggplot(all_site_data, aes(x = refz, y = perz)) +
   geom_point(alpha = 0.1, aes(color = country)) + # Raw data points
@@ -619,11 +700,14 @@ cor_ref_per <- ggplot(all_site_data, aes(x = refz, y = perz)) +
   theme_sub_panel(grid = element_blank())+
   theme_sub_legend(position = 'none')
 
-## 3.4 Demographic associations (Figure 2D) --------------------------------
-# Methods: PAR ~ AGE + EDU + SEX + SBU + MIN + DATAP + (Country), and the
-# same model re-fitted with a random slope for each demographic in turn.
+## 3.4 Demographic associations (Table 1, Figure 2D, Figure S10) ----------
+# Methods Eq. 1: PAR ~ AGE + EDU + SBU + MIN + SEX + DATAP + (1 | Country).
+# Methods Eq. 2: the same model refitted four times with a correlated random
+# slope (1 + X_k | Country), X_k in {AGE, EDU, SBU, MIN}.
 
-### Raw Correlations ----
+### Raw Correlations (Figure S10) ----
+# Pooled Pearson / point-biserial correlations, complete cases (N = 11,457);
+# blank cells are p >= .05 (uncorrected).
 
 cor_vars_demo <- c("refz", "perz", "eduz", "agez", "substusez", "sex", "minority")
 
@@ -638,7 +722,8 @@ cor_mat <- cor(cor_dat, use = "complete.obs")
 
 round(cor_mat, 2)
 
-p_mat <- ggcorrplot::cor_pmat(cor_dat, use = "complete.obs")
+# complete cases, as cor() above (works across ggcorrplot versions)
+p_mat <- ggcorrplot::cor_pmat(na.omit(cor_dat))
 
 ggcorrplot::ggcorrplot(cor_mat,
            type     = "lower",
@@ -652,9 +737,8 @@ ggcorrplot::ggcorrplot(cor_mat,
 ### Fixed-effect model ----
 
 model_expanded_b <- lmerTest::lmer(
-  # NB: this model additionally includes urbanz, which is not listed in the
-  # Methods formula (PAR ~ AGE + EDU + SEX + SBU + MIN + DATAP + (Country)).
-  parz ~ agez + eduz + substusez + urbanz + sex + minority + data_pop +  (1 | country),
+  # Methods Eq. 1
+  parz ~ agez + eduz + substusez + sex + minority + data_pop +  (1 | country),
   data = all_site_data %>% filter(RGPTS_only==0)
 )
 summary(model_expanded_b)
@@ -752,7 +836,7 @@ min_par_slopes
 
 summary(model_expanded_min)
 
-### Country-level slope table ----
+### Country-level slope table (Table 1) ----
 
 random_slope_table <- list(
   Age       = random_slopes_age %>% dplyr::select(country, Age       = agez),
@@ -762,6 +846,13 @@ random_slope_table <- list(
 ) %>%
   purrr::reduce(full_join, by = "country") %>%
   arrange(country) %>%
+  bind_rows(tibble(
+    country   = 'Fixed effect',
+    Age       = lme4::fixef(model_expanded_age)[['agez']],
+    Education = lme4::fixef(model_expanded_edu)[['eduz']],
+    Substance = lme4::fixef(model_expanded_sb)[['substusez']],
+    Minority  = lme4::fixef(model_expanded_min)[['minority']]
+  )) %>%
   mutate(across(-country, ~ round(.x, 3)))
 
 random_slope_table
@@ -1449,8 +1540,8 @@ for (current_state in states_list) {
         # Only words with no dictionary entry at all are candidates for the
         # network. Words translate_word() deliberately maps to NA -- Slovak
         # non-responses, tokenisation artefacts -- are already decided, and
-        # sending them to google_translate() is what used to trigger the
-        # HTTP 429 / CAPTCHA failure even when nothing needed translating.
+        # sending them to google_translate() can trigger HTTP 429 / CAPTCHA
+        # failures even when nothing needs translating.
         text_en = {
           unknown <- is.na(text_en) & !translate_word_dropped(word)
           if (any(unknown)) {

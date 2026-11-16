@@ -1,0 +1,446 @@
+---
+title: "ICPR Global Survey — scores and correlates"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: true
+    code-summary: "Show code"
+    fig-width: 9
+    fig-height: 5.5
+    df-print: kable
+params:
+  session: ""
+execute:
+  warning: false
+  message: false
+  echo: false
+---
+
+```{r setup}
+#| include: false
+suppressMessages({
+  library(dplyr); library(tidyr); library(tibble); library(purrr)
+  library(ggplot2); library(knitr); library(forcats); library(patchwork)
+})
+
+# Find this folder by looking for R/pipeline.R rather than by name, so that
+# renaming the folder cannot break the reports.
+.find_root <- function(start = getwd(), script_dir = NULL) {
+  marker <- file.path("engine", "R", "pipeline.R")
+  up <- function(d) {
+    d <- normalizePath(d, mustWork = FALSE)
+    for (i in 1:8) {
+      if (file.exists(file.path(d, marker))) return(d)
+      if (identical(dirname(d), d)) break
+      d <- dirname(d)
+    }
+    NULL
+  }
+  for (d in c(script_dir, start)) {
+    r <- up(d)
+    if (!is.null(r)) return(r)
+  }
+  subs <- list.dirs(normalizePath(start, mustWork = FALSE), recursive = FALSE)
+  hit  <- subs[file.exists(file.path(subs, marker))]
+  if (length(hit) > 1L) {
+    stop("More than one copy of this folder under ", start, ": ",
+         paste(basename(hit), collapse = ", "),
+         ".\nRun the script by its full path, or from inside the copy you mean.",
+         call. = FALSE)
+  }
+  if (length(hit)) return(hit)
+  stop("Could not find engine/R/pipeline.R starting from ", start,
+       ".\nRun the script from inside this folder, or from the folder containing it.",
+       call. = FALSE)
+}
+ROOT <- .find_root()
+source(file.path(ROOT, "engine", "R", "pipeline.R"))
+icpr_source(ROOT)
+
+S <- readRDS(params$session)
+
+site      <- S$site$data
+baseline  <- S$baseline
+selection <- S$selection
+issues    <- S$issues
+SITE_ID   <- S$spec$site_id
+
+pooled <- add_comparison_group(S$pooled, SITE_ID)
+D      <- analysis_sample(pooled)
+DF     <- analysis_sample(pooled, full_battery = TRUE)
+
+n_groups <- dplyr::n_distinct(D$.group)
+
+sev_badge <- function(x) {
+  cls <- c(error = "background:#fdecea;color:#7f1d1d",
+           warning = "background:#fff7e6;color:#7c4a03",
+           note = "background:#eef2ff;color:#312e81")[x]
+  sprintf("<span style='%s;padding:1px 7px;border-radius:3px;font-weight:600;font-size:85%%'>%s</span>",
+          cls, toupper(x))
+}
+fmtp <- function(p) format.pval(p, digits = 2, eps = 1e-4)
+```
+
+::: {.callout-note appearance="minimal"}
+**Site:** `r SITE_ID`  ·  **Country:** `r S$focal_country`  ·
+**Submitted:** `r nrow(S$site$harmonised)`  ·  **Analysed:** `r sum(D$.group == SITE_ID)`
+
+Compared against `r n_groups - 1` other groups and against all other sites pooled.
+Variables in play (`r nrow(selection)`): `r paste(selection$code, collapse = ", ")`.
+Generated `r format(Sys.time(), "%d %B %Y, %H:%M")`.
+:::
+
+# 1. Does the data pass its checks?
+
+```{r verdict, results='asis'}
+n_err  <- sum(issues$severity == "error")
+n_warn <- sum(issues$severity == "warning")
+if (n_err > 0) {
+  cat(sprintf("::: {.callout-important}\n## %d error%s to resolve\n\nEverything below this section is computed anyway, so you can see the shape of the results, but it should not be reported until these are fixed.\n:::\n",
+              n_err, ifelse(n_err == 1, "", "s")))
+} else if (n_warn > 0) {
+  cat(sprintf("::: {.callout-warning}\n## No errors, %d warning%s\n\nNothing blocks analysis. Read the warnings: several catch problems a range check cannot.\n:::\n",
+              n_warn, ifelse(n_warn == 1, "", "s")))
+} else {
+  cat("::: {.callout-tip}\n## All checks passed\n:::\n")
+}
+```
+
+```{r issues-table, results='asis'}
+if (nrow(issues)) {
+  issues %>%
+    arrange(match(severity, c("error", "warning", "note")), check, variable) %>%
+    mutate(Severity = sev_badge(severity)) %>%
+    select(Severity, Check = check, Variable = variable, Detail = detail) %>%
+    kable(escape = FALSE) %>% print()
+}
+```
+
+```{r fixes, results='asis'}
+fx <- issues %>% filter(severity != "note", !is.na(fix))
+if (nrow(fx)) {
+  r_fixes <- unique(stats::na.omit(vapply(fx$fix, fix_as_r, character(1))))
+  if (length(r_fixes)) {
+    cat("\n## Suggested fixes\n\nPaste into the `transform` list in section 1 of `RUN_ME.R`:\n\n```r\ntransform = list(\n")
+    cat(paste0("  ", r_fixes, collapse = ",\n"))
+    cat("\n)\n```\n\n")
+  }
+  unmapped <- fx %>% filter(is.na(vapply(fix, fix_as_r, character(1))))
+  if (nrow(unmapped)) {
+    cat("These need a judgement rather than a transform:\n\n")
+    for (i in seq_len(nrow(unmapped))) {
+      cat(sprintf("- **%s (%s)** %s\n", unmapped$check[i], unmapped$variable[i],
+                  gsub("\n", " ", unmapped$fix[i])))
+    }
+  }
+}
+```
+
+```{r log, results='asis'}
+cat("\n## What the pipeline did to your file\n\n```\n",
+    paste(S$site$log, collapse = "\n"), "\n```\n", sep = "")
+```
+
+```{r missingness}
+S$site$missingness %>%
+  mutate(across(where(is.numeric), ~ round(.x, 1))) %>%
+  rename(Scale = family, Items = n_items, `% cells missing` = pct_cells_na,
+         `N complete` = n_complete, `% complete` = pct_complete)
+```
+
+# 2. Who took part
+
+```{r demographics}
+demographic_comparison(D, SITE_ID, group = ".group") %>%
+  mutate(across(where(is.numeric), ~ round(.x, 1))) %>%
+  select(Group = .group, `This site` = is_focal, n, `Age M` = age_mean,
+         `Age SD` = age_sd, `% female` = pct_female, `Edu M` = edu_mean,
+         `% minority` = pct_minority, `Urbanicity M` = urban_mean,
+         `Ladder M` = ladder_mean)
+```
+
+# 3. R-GPTS Part A and Part B
+
+Part A is ideas of reference (8 items, 0–32); Part B is persecutory ideation
+(10 items, 0–40).
+
+```{r distributions}
+#| fig-height: 7
+p1 <- plot_score_distributions(D %>% mutate(country = .group), "refSum",
+                               norms = baseline$reference$norms, highlight = SITE_ID) +
+  labs(title = "Part A: ideas of reference")
+p2 <- plot_score_distributions(D %>% mutate(country = .group), "perSum",
+                               norms = baseline$reference$norms, highlight = SITE_ID) +
+  labs(title = "Part B: persecutory ideation")
+p1 + p2
+```
+
+```{r dist-compare}
+cmp <- compare_distributions(D, SITE_ID, group = ".group")
+```
+
+## This site against each other site
+
+Hedges' *g*, positive meaning this site scores higher. Site-by-site *p* values
+are FDR-corrected within each subscale.
+
+```{r dist-forest}
+#| fig-height: 6
+cmp %>%
+  mutate(comparison = ifelse(kind == "norm", "ALL OTHER SITES", comparison)) %>%
+  plot_forest("comparison", "d", "d_lo", "d_hi", focal_rows = "ALL OTHER SITES",
+              xlab = "Hedges' g (this site minus comparison)", facet = "scale")
+```
+
+```{r dist-table}
+cmp %>%
+  mutate(across(c(mean_focal, mean_other, sd_focal, sd_other, diff, d, d_lo, d_hi, t),
+                ~ round(.x, 3)),
+         p_raw = fmtp(p),
+         p_fdr = ifelse(is.na(p_fdr), "—", fmtp(p_fdr)), ks_p = fmtp(ks_p)) %>%
+  select(Scale = scale, Comparison = comparison, `n (site)` = n_focal,
+         `n (other)` = n_other, `M (site)` = mean_focal, `M (other)` = mean_other,
+         `g` = d, `95% lo` = d_lo, `95% hi` = d_hi, t,
+         `p (uncorrected)` = p_raw, `p (FDR, site-by-site only)` = p_fdr,
+         `KS p` = ks_p)
+```
+
+The "All other sites" row carries only an uncorrected *p*: it is a single
+pre-specified contrast, outside the site-by-site FDR family.
+
+## This site against the norm
+
+```{r norm-summary, results='asis'}
+nr <- cmp %>% filter(kind == "norm")
+for (i in seq_len(nrow(nr))) {
+  direction <- if (is.na(nr$d[i])) "could not be estimated" else
+    if (nr$d[i] > 0) "higher than" else "lower than"
+  cat(sprintf("- **%s**: mean %.2f (SD %.2f) at this site against %.2f (SD %.2f) across all other sites — %s the norm, *g* = %+.2f [%.2f, %.2f], *p* = %s (uncorrected).\n",
+              nr$scale[i], nr$mean_focal[i], nr$sd_focal[i],
+              nr$mean_other[i], nr$sd_other[i], direction,
+              nr$d[i], nr$d_lo[i], nr$d_hi[i], fmtp(nr$p[i])))
+}
+cat("\n_This test pools every other participant as if independent, ignoring clustering by country, so its *p* is optimistic; the larger samples also weigh most in the norm._\n")
+```
+
+```{r ab-gap}
+#| fig-height: 4
+gap <- D %>%
+  mutate(ref_pct = refSum / 32 * 100, per_pct = perSum / 40 * 100,
+         gap = ref_pct - per_pct) %>%
+  group_by(.group) %>%
+  summarise(n = dplyr::n(), gap_mean = mean(gap, na.rm = TRUE),
+            gap_se = stats::sd(gap, na.rm = TRUE) / sqrt(sum(!is.na(gap))),
+            .groups = "drop") %>%
+  mutate(lo = gap_mean - 1.96 * gap_se, hi = gap_mean + 1.96 * gap_se)
+
+plot_forest(gap, ".group", "gap_mean", "lo", "hi", focal_rows = SITE_ID,
+            xlab = "Part A minus Part B (% of each subscale maximum)") +
+  labs(subtitle = "Positive: referential ideation endorsed more than persecutory")
+```
+
+# 4. What predicts paranoia here, against everywhere else
+
+The published model (Methods Eq. 1) is
+
+> `parz ~ agez + eduz + substusez + sex + minority + data_pop + (1 | country)`
+
+Sample type enters only where the data vary on it.
+
+Two views of it. First the same fixed-effect structure estimated **separately
+within each group**, so each site has its own slope and standard error and can
+be tested against the others. These are the Eq. 1 predictors only, whatever the
+variable selection, so each slope is adjusted for the other demographics and
+nothing else. Then the multilevel model itself, refitted with this site added.
+
+```{r slopes}
+slopes <- within_site_models(DF, eq1_predictors(), group = ".group")
+vs     <- compare_slopes(slopes, SITE_ID)
+pairs  <- compare_slopes_pairwise(slopes, SITE_ID)
+```
+
+## This site against all other sites pooled
+
+`Others` is a random-effects (DerSimonian–Laird) pooling of every other group,
+and τ² is the between-site variance of the slope. The test compares this site
+with that pooled estimate on a predictive standard error,
+√(SE²site + SE²others + τ²): a new site is expected to sit away from the pooled
+mean by the genuine spread between sites as well as by sampling error. *I²* is
+the share of variation between the other groups that exceeds sampling error.
+
+```{r slopes-vs}
+vs %>%
+  mutate(across(c(site_est, site_se, others_est, others_se, tau2, pred_se, z,
+                  z_vs_spread, I2), ~ round(.x, 3)),
+         `p (FDR)` = fmtp(p_fdr)) %>%
+  select(Code = code, Predictor = label, `n (site)` = n_site,
+         `b (site)` = site_est, `SE (site)` = site_se,
+         `b (others, RE)` = others_est, `SE (others)` = others_se,
+         `τ²` = tau2, `SE (predictive)` = pred_se,
+         `Other sites` = n_sites, `I²` = I2, z, `p (FDR)`,
+         `SDs from others' spread` = z_vs_spread)
+```
+
+```{r slopes-forest}
+#| fig-height: 6
+plot_dat <- slopes %>%
+  filter(code %in% vs$code) %>%
+  mutate(lo = estimate - 1.96 * se, hi = estimate + 1.96 * se) %>%
+  bind_rows(
+    vs %>% transmute(group = "ALL OTHERS POOLED", code, label,
+                     estimate = others_est, se = others_se,
+                     lo = others_est - 1.96 * others_se,
+                     hi = others_est + 1.96 * others_se)
+  ) %>%
+  left_join(eq1_predictors() %>% select(code, vlabel = label), by = "code") %>%
+  mutate(vlabel = ifelse(is.na(vlabel), label, vlabel))
+
+plot_forest(plot_dat, "group", "estimate", "lo", "hi",
+            focal_rows = SITE_ID, emphasis_rows = "ALL OTHERS POOLED",
+            facet = "vlabel", base_size = 10,
+            xlab = "Eq. 1 slope on R-GPTS total (standardised), 95% CI") +
+  labs(caption = "Orange: this site. Black: other sites pooled (random effects). Grey: each other site.") +
+  theme(axis.text.y = element_text(size = 6))
+```
+
+## This site against each other site, predictor by predictor
+
+FDR-corrected within each predictor.
+
+```{r slopes-pairwise}
+pairs %>%
+  filter(p_fdr < 0.1) %>%
+  mutate(across(c(site_est, other_est, diff, z), ~ round(.x, 3)),
+         `p (FDR)` = fmtp(p_fdr)) %>%
+  select(Code = code, Predictor = label, Comparison = comparison,
+         `b (site)` = site_est, `b (other)` = other_est,
+         Difference = diff, z, `p (FDR)`) %>%
+  arrange(Code, `p (FDR)`)
+```
+
+`r if (sum(pairs$p_fdr < 0.1, na.rm = TRUE) == 0) "_No site-by-site difference reached FDR p < .10._" else "_Showing differences at FDR p < .10; the full table is exported as CSV._"`
+
+## The multilevel model, refitted with this site included
+
+```{r mlm}
+models     <- prereg_models(pooled, group = ".group")
+comparison <- model_comparison(models)
+has_fixed  <- !is.null(models$fixed)
+```
+
+Each baseline country is a group, and this site is a group of its own.
+
+| Model | Specification |
+|---|---|
+| `fixed` | Eq. 1: age + education + substance use + sex + minority + sample type + (1 \| group) |
+| `age` | age + education + substance use + sex + minority + (1 + age \| group) |
+| `edu` | the same fixed effects + (1 + education \| group) |
+| `sub` | the same fixed effects + (1 + substance use \| group) |
+| `min` | the same fixed effects + (1 + minority \| group) |
+
+The random-slope models omit sample type, as the published Table 1 did.
+
+```{r mlm-comparison}
+comparison %>% mutate(across(where(is.numeric), ~ round(.x, 1)))
+```
+
+AIC compares the four random-slope models with each other; `fixed` has the
+extra sample-type term, so under REML its AIC is not directly comparable.
+
+### Eq. 1 fixed effects
+
+```{r mlm-effects}
+if (has_fixed) {
+  fixed_effects_table(models$fixed) %>%
+    mutate(across(c(estimate, se, t), ~ round(.x, 3)), df = round(df, 0),
+           p = fmtp(p)) %>%
+    rename(Term = term, Estimate = estimate, SE = se)
+}
+```
+
+```{r mlm-r2}
+if (has_fixed) {
+  model_r2(models$fixed) %>% mutate(across(everything(), ~ round(.x, 4))) %>%
+    rename(`Marginal R²` = marginal, `Conditional R²` = conditional)
+}
+```
+
+### How much the pooled estimates moved
+
+Eq. 1 fitted to the baseline alone (grouped by country, as published) against
+Eq. 1 refitted with this site included.
+
+```{r stability}
+mb <- prereg_models(baseline$data, group = "country")
+if (!is.null(mb$fixed) && has_fixed) {
+  left_join(
+    fixed_effects_table(mb$fixed)     %>% select(term, b_est = estimate, b_se = se),
+    fixed_effects_table(models$fixed) %>% select(term, p_est = estimate, p_se = se),
+    by = "term") %>%
+    mutate(shift = (p_est - b_est) / b_se,
+           flag = ifelse(abs(shift) > 0.5, "check", ""),
+           across(where(is.numeric), ~ round(.x, 3))) %>%
+    rename(Term = term, `Baseline est.` = b_est, `Baseline SE` = b_se,
+           `Pooled est.` = p_est, `Pooled SE` = p_se,
+           `Shift (baseline SEs)` = shift, ` ` = flag)
+}
+```
+
+### Age slope by group
+
+```{r age-slopes}
+#| fig-height: 4.5
+sl <- group_random_slopes(models$age, "agez")
+if (!is.null(sl)) {
+  plot_country_slopes(sl, "slope", expression(paste(beta, " Age on R-GPTS total")),
+                      highlight = SITE_ID) +
+    labs(subtitle = "Partially pooled estimates from the `age` model; this site in orange")
+}
+```
+
+# 5. Exports
+
+```{r export}
+out_dir <- S$tables_dir %||% dirname(params$session)
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+w <- function(x, nm) if (!is.null(x) && NROW(x)) {
+  utils::write.csv(x, file.path(out_dir, sprintf("%s_%s.csv", nm, SITE_ID)),
+                   row.names = FALSE)
+}
+w(cmp,    "scores_distribution_comparison")
+w(slopes, "scores_within_site_slopes")
+w(vs,     "scores_site_vs_others")
+w(pairs,  "scores_site_vs_each_site")
+w(issues, "scores_data_checks")
+if (has_fixed) w(fixed_effects_table(models$fixed), "scores_pooled_model")
+
+tibble(File = list.files(out_dir, pattern = paste0("^scores_.*", SITE_ID, "\\.csv$")))
+```
+
+# 6. Provenance
+
+```{r provenance}
+tibble(
+  Item = c("Site", "Country", "Rows submitted", "Rows analysed",
+           "Variable selection", "Variables used",
+           "Groups compared", "Baseline", "Generated", "R"),
+  Value = c(SITE_ID, S$focal_country,
+            format(nrow(S$site$harmonised), big.mark = ","),
+            format(sum(D$.group == SITE_ID), big.mark = ","),
+            S$variables_arg, paste(selection$code, collapse = " "),
+            as.character(n_groups),
+            sprintf("%s participants, %d countries",
+                    format(baseline$reference$n, big.mark = ","),
+                    length(baseline$reference$countries)),
+            format(S$built_at, "%d %B %Y %H:%M"), R.version.string)
+)
+```
+
+```{r sessioninfo}
+#| code-fold: true
+#| code-summary: "Session information"
+sessionInfo()
+```

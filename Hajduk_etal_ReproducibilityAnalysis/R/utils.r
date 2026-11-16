@@ -93,7 +93,7 @@ run_downsample <- function(i) {
 # Spline models for demographic associations (Supplementary Figure S2) ----
 fit_spline_model <- function(data, predictor_name, spline_df = 3) {
   
-  all_covariates <- c("agez", "eduz", "substusez", "minority", 'urbanz', "sex", "data_pop")
+  all_covariates <- c("agez", "eduz", "substusez", "minority", "sex", "data_pop")
   linear_covars <- setdiff(all_covariates, predictor_name)
   linear_covars_str <- paste(linear_covars, collapse = " + ")
   formula_str <- paste0(
@@ -123,17 +123,20 @@ plot_country_splines <- function(predictions, x_label) {
   df <- as.data.frame(predictions) %>% 
     arrange(desc(group))
   
+  ramp_col <- c("black", "#1E172E", "#24112D", "#361B44", "#5B2E73", "#6E378A", "#8241A2",
+  "#944AB9", "#A853D1", "#CD67FF", "#E978FF", "#E79DFF", "#EBC0FF")
+  
   ggplot(df, aes(x = x, y = predicted, color = group)) +
     geom_line(linewidth = 1, colour = 'black') +
-    geom_ribbon(aes(ymin = conf.low, ymax = conf.high, fill = group), alpha = 0.2, color = NA) +
+    geom_ribbon(aes(ymin = conf.low, ymax = conf.high, fill = group, colour = 'grey'), alpha = 0.2, color = NA) +
     facet_wrap(~group) +
-    scale_color_manual(values = rev(colours_site_ref)) + # 'turbo' has distinct colors for many groups
-    scale_fill_manual( values = rev(colours_site_ref)) +
+    scale_color_manual(values = rev(ramp_col)) + 
+    scale_fill_manual( values = rev(ramp_col)) +
     labs(
       x = paste(x_label, ' (Z-Score)'),
       y = "RGPTS (Z-Score)"
     ) +
-    theme_minimal(base_size = 15) +
+    theme_minimal(base_size = 20) +
     theme(legend.position = "none")
 }
 
