@@ -91,8 +91,14 @@ for publication, so the raw output differs cosmetically from the published figur
 - Remaining missing values were imputed per site with `mice` (5 imputations, predictive mean matching).
 - Straight-line R-GPTS responders were removed.
 
-Rows with `RGPTS_only == 1` (n = 3,779) come from prior R-GPTS-only data
-(Schlier et al., 2024). They are used only in the R-GPTS analyses (Sections 2–3.3).
+Rows with `RGPTS_only == 1` (n = 3,779) come from samples that completed the
+R-GPTS only. They are used only in the R-GPTS analyses (Sections 2–3.3):
+
+| Source | Countries | n |
+|---|---|---|
+| Prior R-GPTS data (Schlier et al., 2024) | GBR 509, USA 528, AUS 497, DEU 512, CHN (Hong Kong) 439 | 2,485 |
+| Hamburg site (R-GPTS only) | DEU | 792 |
+| Prior GPTS data from Swiss school staff (Bianchi & Verkuilen, 2021), scored as the R-GPTS (`data_pop == "School Staff"`) | CHE | 502 |
 
 For public release, participant identifiers were replaced with arbitrary codes and
 survey timestamps were removed. Results are unaffected. See
