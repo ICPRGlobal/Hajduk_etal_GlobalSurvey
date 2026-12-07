@@ -434,8 +434,7 @@ Rscript engine/make_lockfile.R  # refresh renv.lock
 
 ## What is not here
 
-The differential item functioning (D-IRT) stage, the 500-iteration downsampling
-bootstrap, and the word cloud and word network analyses are not part of this
+The the 500-iteration downsampling bootstrap, and the word cloud and word network analyses are not part of this
 pipeline. The word analyses need the free-text responses, which the pooled file
 does not carry.
 
